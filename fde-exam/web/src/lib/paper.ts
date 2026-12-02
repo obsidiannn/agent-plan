@@ -104,6 +104,23 @@ function pickWithChapterCoverage(
   return selected;
 }
 
+export function remapExplanation(
+  explanation: string,
+  keyMap: Record<string, string>,
+): string {
+  // 解析里大量使用「故选 A」「B 错在」这类选项字母引用。
+  // 选项被打乱后必须同步改写，否则字母会指向错误的选项。
+  return explanation.replace(
+    /(?<![A-Za-z0-9])([A-F])(?![A-Za-z0-9])/g,
+    (letter: string, _group: string, offset: number, whole: string) => {
+      // 「客户 A」「客户 B」指客户编号，不是选项。
+      const prefix = whole.slice(Math.max(0, offset - 4), offset);
+      if (/(?:客户|用户|商家|甲方|乙方)\s*$/.test(prefix)) return letter;
+      return keyMap[letter] ?? letter;
+    },
+  );
+}
+
 function remapOptions(question: PoolQuestion, rng: () => number) {
   const options = parseOptions(question.optionsJson);
   if (options.length < 2) {
@@ -115,15 +132,23 @@ function remapOptions(question: PoolQuestion, rng: () => number) {
   );
   const shuffled = shuffle(options, rng);
   const keys = "ABCDEF".split("");
-  const remapped = shuffled.map((option, index) => ({
-    key: keys[index],
-    content: option.content,
-  }));
+  const keyMap: Record<string, string> = {};
+  const remapped = shuffled.map((option, index) => {
+    keyMap[option.key] = keys[index];
+    return {
+      key: keys[index],
+      content: option.content,
+    };
+  });
   const remappedAnswer = remapped
     .filter((option) => answerContents.has(option.content))
     .map((option) => option.key)
     .sort();
-  return { options: remapped, answer: remappedAnswer };
+  return {
+    options: remapped,
+    answer: remappedAnswer,
+    explanation: remapExplanation(question.explanation, keyMap),
+  };
 }
 
 export function composePaper(
@@ -159,7 +184,7 @@ export function composePaper(
 
   const ordered = shuffle(selected, rng);
   return ordered.map((question, index) => {
-    const { options, answer } = remapOptions(question, rng);
+    const { options, answer, explanation } = remapOptions(question, rng);
     const maxScore =
       question.type === "SINGLE"
         ? examConfig.singleScore
@@ -171,7 +196,7 @@ export function composePaper(
       stem: question.stem,
       options,
       answer,
-      explanation: question.explanation,
+      explanation,
       chapterTitle: question.chapter?.title || null,
       knowledgePoint: question.knowledgePoint,
       evidenceQuote: question.evidenceQuote,

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { composePaper, mulberry32, seedFromString, type PoolQuestion } from "@/lib/paper";
+import {
+  composePaper,
+  mulberry32,
+  remapExplanation,
+  seedFromString,
+  type PoolQuestion,
+} from "@/lib/paper";
 
 function makeQuestion(index: number, type: "SINGLE" | "MULTIPLE"): PoolQuestion {
   const chapter = index % 12;
@@ -80,6 +86,33 @@ describe("paper composition", () => {
     expect(() => composePaper(pool().slice(0, 50), "seed")).toThrow(
       /题池不足|单选题不足|多选题不足/,
     );
+  });
+
+  it("remaps option letters in the explanation after shuffling", () => {
+    const keyMap = { A: "C", B: "A", C: "D", D: "B" };
+    expect(
+      remapExplanation(
+        "解析：故选 B。A 错在口径相反；C、D 也不对。客户 A 不受影响。",
+        keyMap,
+      ),
+    ).toBe("解析：故选 A。C 错在口径相反；D、B 也不对。客户 A 不受影响。");
+  });
+
+  it("keeps explanation consistent with the remapped answer", () => {
+    const questions = pool().map((question) => ({
+      ...question,
+      explanation:
+        question.type === "SINGLE"
+          ? "解析：故选 B。A 错在内容不符。"
+          : "解析：故选 A、C。B 错在内容不符。",
+    }));
+    const paper = composePaper(questions, "seed-explain");
+    for (const item of paper) {
+      const cited = [
+        ...item.explanation.matchAll(/故选\s*([A-F](?:[、,，]\s*[A-F])*)/g),
+      ].flatMap((match) => match[1].split(/[、,，]\s*/));
+      expect([...cited].sort()).toEqual([...item.answer].sort());
+    }
   });
 
   it("provides deterministic rng helpers", () => {
