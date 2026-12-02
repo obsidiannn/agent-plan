@@ -1,36 +1,59 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Iterable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import psycopg
+from psycopg.rows import dict_row
 
 from fde_exam_gen.models import GeneratedQuestion
+
+# Prisma-specific query parameters (for example ?schema=public) are not
+# understood by libpq, so strip them before handing the URL to psycopg.
+PRISMA_ONLY_QUERY_KEYS = {"schema", "connection_limit", "pool_timeout", "pgbouncer"}
 
 
 def new_id(prefix: str = "c") -> str:
     return prefix + uuid.uuid4().hex
 
 
-def now_sql() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+def now_sql() -> datetime:
+    """UTC timestamp without tzinfo, matching Prisma's timestamp(3) columns."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _psycopg_url(database_url: str) -> str:
+    parts = urlsplit(database_url)
+    if not parts.query:
+        return database_url
+    query = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key not in PRISMA_ONLY_QUERY_KEYS
+    ]
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
+    )
 
 
 class Repository:
-    def __init__(self, db_path: Path):
-        self.db_path = db_path
-        if not db_path.exists():
-            raise FileNotFoundError(
-                f"数据库不存在：{db_path}\n请先在 web 目录执行 prisma migrate dev"
+    def __init__(self, database_url: str):
+        self.database_url = database_url
+        try:
+            self.conn = psycopg.connect(
+                _psycopg_url(database_url),
+                row_factory=dict_row,
+                connect_timeout=10,
             )
-        self.conn = sqlite3.connect(str(db_path), timeout=30)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA busy_timeout=5000")
-        self.conn.execute("PRAGMA foreign_keys=ON")
+        except psycopg.OperationalError as exc:
+            raise RuntimeError(
+                f"无法连接 PostgreSQL：{database_url}\n"
+                "请先创建 fde-exam 数据库并在 web 目录执行 prisma migrate dev"
+            ) from exc
         self._check_schema()
 
     def close(self) -> None:
@@ -46,16 +69,16 @@ class Repository:
             "generation_runs",
         }
         rows = self.conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = current_schema()"
         ).fetchall()
-        existing = {row["name"] for row in rows}
+        existing = {row["table_name"] for row in rows}
         missing = required - existing
         if missing:
             raise RuntimeError(f"数据库缺少表：{', '.join(sorted(missing))}")
 
     @contextmanager
     def transaction(self):
-        self.conn.execute("BEGIN IMMEDIATE")
         try:
             yield self.conn
             self.conn.commit()
@@ -64,9 +87,9 @@ class Repository:
             raise
 
     # ---------- source / chapters / chunks ----------
-    def source_exists(self, content_hash: str) -> sqlite3.Row | None:
+    def source_exists(self, content_hash: str) -> dict | None:
         return self.conn.execute(
-            "SELECT * FROM source_docs WHERE contentHash = ?", (content_hash,)
+            'SELECT * FROM source_docs WHERE "contentHash" = %s', (content_hash,)
         ).fetchone()
 
     def insert_source(
@@ -84,8 +107,9 @@ class Repository:
         self.conn.execute(
             """
             INSERT INTO source_docs
-              (id, title, url, format, filePath, fileHash, pageCount, contentHash, wordCount, createdAt)
-            VALUES (?, ?, ?, 'PDF', ?, ?, ?, ?, ?, ?)
+              (id, title, url, format, "filePath", "fileHash", "pageCount",
+               "contentHash", "wordCount", "createdAt")
+            VALUES (%s, %s, %s, 'PDF', %s, %s, %s, %s, %s, %s)
             """,
             (
                 source_id,
@@ -117,8 +141,8 @@ class Repository:
         self.conn.execute(
             """
             INSERT INTO chapters
-              (id, docId, title, orderNo, weight, pageStart, pageEnd, anchor)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              (id, "docId", title, "orderNo", weight, "pageStart", "pageEnd", anchor)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 chapter_id,
@@ -150,8 +174,9 @@ class Repository:
         self.conn.execute(
             """
             INSERT INTO source_chunks
-              (id, chapterId, orderNo, content, contentHash, tokenCount, pageStart, pageEnd, sectionRef, tableConfidence)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (id, "chapterId", "orderNo", content, "contentHash", "tokenCount",
+               "pageStart", "pageEnd", "sectionRef", "tableConfidence")
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 chunk_id,
@@ -173,12 +198,13 @@ class Repository:
 
     def chapters_with_chunks(self) -> list[dict]:
         chapters = self.conn.execute(
-            "SELECT * FROM chapters ORDER BY orderNo"
+            'SELECT * FROM chapters ORDER BY "orderNo"'
         ).fetchall()
         result: list[dict] = []
         for chapter in chapters:
             chunks = self.conn.execute(
-                "SELECT * FROM source_chunks WHERE chapterId = ? ORDER BY orderNo",
+                'SELECT * FROM source_chunks WHERE "chapterId" = %s '
+                'ORDER BY "orderNo"',
                 (chapter["id"],),
             ).fetchall()
             result.append(
@@ -198,9 +224,9 @@ class Repository:
         rows = self.conn.execute(
             """
             SELECT q.claim FROM questions q
-            WHERE q.chapterId = ?
-            ORDER BY q.createdAt DESC
-            LIMIT ?
+            WHERE q."chapterId" = %s
+            ORDER BY q."createdAt" DESC
+            LIMIT %s
             """,
             (chapter_id, limit),
         ).fetchall()
@@ -208,7 +234,7 @@ class Repository:
 
     def chunk_by_id(self, chunk_id: str) -> dict | None:
         row = self.conn.execute(
-            "SELECT * FROM source_chunks WHERE id = ?", (chunk_id,)
+            "SELECT * FROM source_chunks WHERE id = %s", (chunk_id,)
         ).fetchone()
         return dict(row) if row else None
 
@@ -226,8 +252,9 @@ class Repository:
         self.conn.execute(
             """
             INSERT INTO generation_runs
-              (id, sourceHash, model, promptVersion, seed, targetCount, status, startedAt)
-            VALUES (?, ?, ?, ?, ?, ?, 'RUNNING', ?)
+              (id, "sourceHash", model, "promptVersion", seed, "targetCount",
+               status, "startedAt")
+            VALUES (%s, %s, %s, %s, %s, %s, 'RUNNING', %s)
             """,
             (run_id, source_hash, model, prompt_version, seed, target_count, now_sql()),
         )
@@ -247,9 +274,9 @@ class Repository:
         self.conn.execute(
             """
             UPDATE generation_runs
-            SET generatedCount = ?, acceptedCount = ?, rejectedCount = ?,
-                status = ?, errorMessage = ?, finishedAt = ?
-            WHERE id = ?
+            SET "generatedCount" = %s, "acceptedCount" = %s, "rejectedCount" = %s,
+                status = %s, "errorMessage" = %s, "finishedAt" = %s
+            WHERE id = %s
             """,
             (generated, accepted, rejected, status, error, now_sql(), run_id),
         )
@@ -262,7 +289,7 @@ class Repository:
         simhashes: list[int] = []
         for table in ("questions", "question_candidates"):
             rows = self.conn.execute(
-                f"SELECT contentHash, claimHash, simhash FROM {table}"
+                f'SELECT "contentHash", "claimHash", simhash FROM {table}'
             ).fetchall()
             for row in rows:
                 if row["contentHash"]:
@@ -312,9 +339,11 @@ class Repository:
     ) -> None:
         self.conn.execute(
             """
-            INSERT OR IGNORE INTO question_candidates
-              (id, runId, type, contentHash, claimHash, simhash, status, rejectReason, questionId, createdAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO question_candidates
+              (id, "runId", type, "contentHash", "claimHash", simhash, status,
+               "rejectReason", "questionId", "createdAt")
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT DO NOTHING
             """,
             (
                 new_id("qc"),
@@ -360,12 +389,14 @@ class Repository:
         self.conn.execute(
             """
             INSERT INTO questions
-              (id, type, style, stem, optionsJson, answerJson, explanation, difficulty,
-               chapterId, knowledgePoint, sourceChunkId, evidenceQuote, sourceRef,
-               sourcePage, sourcePageEnd, contentHash, claim, claimHash, simhash,
-               dedupeMetaJson, status, rejectReason, qualityScore, qualityDetailJson,
-               generationRunId, promptVersion, version, createdAt, updatedAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+              (id, type, style, stem, "optionsJson", "answerJson", explanation,
+               difficulty, "chapterId", "knowledgePoint", "sourceChunkId",
+               "evidenceQuote", "sourceRef", "sourcePage", "sourcePageEnd",
+               "contentHash", claim, "claimHash", simhash, "dedupeMetaJson",
+               status, "rejectReason", "qualityScore", "qualityDetailJson",
+               "generationRunId", "promptVersion", version, "createdAt", "updatedAt")
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, %s)
             """,
             (
                 question_id,
@@ -418,7 +449,7 @@ class Repository:
         quality_score: float | None = None,
         quality_detail: dict | None = None,
     ) -> str:
-        with self.transaction() as conn:
+        with self.transaction():
             question_id = self.insert_question(
                 question=question,
                 chapter_id=chapter_id,
@@ -477,7 +508,8 @@ class Repository:
             counts[row["status"]] = row["n"]
         by_type = {}
         for row in self.conn.execute(
-            "SELECT type, COUNT(*) AS n FROM questions WHERE status='APPROVED' GROUP BY type"
+            "SELECT type, COUNT(*) AS n FROM questions "
+            "WHERE status='APPROVED' GROUP BY type"
         ).fetchall():
             by_type[row["type"]] = row["n"]
         candidates = {}
@@ -504,7 +536,8 @@ class Repository:
 
     def list_duplicate_pairs(self, threshold: int = 4) -> list[tuple]:
         rows = self.conn.execute(
-            "SELECT id, stem, simhash, status FROM questions WHERE simhash IS NOT NULL"
+            'SELECT id, stem, simhash, status FROM questions '
+            'WHERE simhash IS NOT NULL'
         ).fetchall()
         pairs = []
         for i, left in enumerate(rows):
@@ -530,13 +563,13 @@ class Repository:
     def export_review_csv(self, status: str = "PENDING_REVIEW") -> list[dict]:
         rows = self.conn.execute(
             """
-            SELECT q.id, q.type, q.stem, q.optionsJson, q.answerJson, q.explanation,
-                   q.evidenceQuote, q.sourcePage, q.qualityScore, q.status,
-                   c.title AS chapterTitle
+            SELECT q.id, q.type, q.stem, q."optionsJson", q."answerJson",
+                   q.explanation, q."evidenceQuote", q."sourcePage",
+                   q."qualityScore", q.status, c.title AS "chapterTitle"
             FROM questions q
-            LEFT JOIN chapters c ON c.id = q.chapterId
-            WHERE q.status = ?
-            ORDER BY q.createdAt
+            LEFT JOIN chapters c ON c.id = q."chapterId"
+            WHERE q.status = %s
+            ORDER BY q."createdAt"
             """,
             (status,),
         ).fetchall()
@@ -552,10 +585,11 @@ class Repository:
         self.conn.execute(
             """
             UPDATE questions
-            SET status = ?, reviewedBy = ?, reviewedAt = ?, reviewNote = ?,
-                rejectReason = CASE WHEN ? = 'REJECTED' THEN ? ELSE NULL END,
-                updatedAt = ?
-            WHERE id = ?
+            SET status = %s, "reviewedBy" = %s, "reviewedAt" = %s,
+                "reviewNote" = %s,
+                "rejectReason" = CASE WHEN %s = 'REJECTED' THEN %s ELSE NULL END,
+                "updatedAt" = %s
+            WHERE id = %s
             """,
             (
                 status,
@@ -576,46 +610,46 @@ class Repository:
         versions = list(versions)
         if not versions:
             return {"questions": 0, "candidates": 0, "runs": 0}
-        placeholders = ",".join("?" for _ in versions)
+        placeholders = ",".join("%s" for _ in versions)
         with self.transaction():
             question_rows = self.conn.execute(
-                f"SELECT id FROM questions WHERE promptVersion IN ({placeholders})",
+                f'SELECT id FROM questions WHERE "promptVersion" IN ({placeholders})',
                 versions,
             ).fetchall()
             question_ids = [row["id"] for row in question_rows]
             candidate_count = self.conn.execute(
-                f"SELECT COUNT(*) AS n FROM question_candidates WHERE questionId IN "
-                f"(SELECT id FROM questions WHERE promptVersion IN ({placeholders}))",
+                f'SELECT COUNT(*) AS n FROM question_candidates WHERE "questionId" IN '
+                f'(SELECT id FROM questions WHERE "promptVersion" IN ({placeholders}))',
                 versions,
             ).fetchone()["n"]
             run_rows = self.conn.execute(
-                f"SELECT id FROM generation_runs WHERE promptVersion IN ({placeholders})",
+                f'SELECT id FROM generation_runs WHERE "promptVersion" IN ({placeholders})',
                 versions,
             ).fetchall()
             run_ids = [row["id"] for row in run_rows]
             self.conn.execute(
-                f"DELETE FROM question_candidates WHERE questionId IN "
-                f"(SELECT id FROM questions WHERE promptVersion IN ({placeholders}))",
+                f'DELETE FROM question_candidates WHERE "questionId" IN '
+                f'(SELECT id FROM questions WHERE "promptVersion" IN ({placeholders}))',
                 versions,
             )
             self.conn.execute(
-                f"DELETE FROM question_candidates WHERE runId IN "
-                f"(SELECT id FROM generation_runs WHERE promptVersion IN ({placeholders}))",
+                f'DELETE FROM question_candidates WHERE "runId" IN '
+                f'(SELECT id FROM generation_runs WHERE "promptVersion" IN ({placeholders}))',
                 versions,
             )
             if question_ids:
-                q_placeholders = ",".join("?" for _ in question_ids)
+                q_placeholders = ",".join("%s" for _ in question_ids)
                 self.conn.execute(
-                    f"UPDATE attempt_questions SET questionId = NULL "
-                    f"WHERE questionId IN ({q_placeholders})",
+                    f'UPDATE attempt_questions SET "questionId" = NULL '
+                    f'WHERE "questionId" IN ({q_placeholders})',
                     question_ids,
                 )
                 self.conn.execute(
-                    f"DELETE FROM questions WHERE id IN ({q_placeholders})",
+                    f'DELETE FROM questions WHERE id IN ({q_placeholders})',
                     question_ids,
                 )
             self.conn.execute(
-                f"DELETE FROM generation_runs WHERE promptVersion IN ({placeholders})",
+                f'DELETE FROM generation_runs WHERE "promptVersion" IN ({placeholders})',
                 versions,
             )
         return {

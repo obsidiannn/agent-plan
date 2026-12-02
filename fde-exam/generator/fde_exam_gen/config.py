@@ -20,7 +20,7 @@ def _resolve(path: str | Path) -> Path:
 
 @dataclass(frozen=True)
 class Settings:
-    db_path: Path
+    database_url: str
     source_pdf: Path
     source_out_dir: Path
     parser_version: str
@@ -98,7 +98,13 @@ def load_settings() -> Settings:
     )
 
     return Settings(
-        db_path=_resolve(env("DB_PATH", "../web/prisma/dev.db")),
+        database_url=env(
+            "DATABASE_URL",
+            env(
+                "DB_URL",
+                "postgresql://postgres:postgres@localhost:6888/fde-exam?schema=public",
+            ),
+        ),
         source_pdf=_resolve(env("SOURCE_PDF", "../doc/fde.pdf")),
         source_out_dir=_resolve(env("SOURCE_OUT_DIR", "../data/source")),
         parser_version=env("PDF_PARSER_VERSION", "pymupdf-1"),

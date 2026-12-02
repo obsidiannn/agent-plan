@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import sqlite3
+import psycopg
 
 from fde_exam_gen.blueprint import build_units
 from fde_exam_gen.config import Settings
@@ -22,7 +22,7 @@ def run_generation(
     single_style: str | None = None,
     multiple_style: str | None = None,
 ) -> dict:
-    repo = Repository(settings.db_path)
+    repo = Repository(settings.database_url)
     client = LLMClient(settings)
     if not client.available:
         raise LLMError(
@@ -188,7 +188,7 @@ def run_generation(
                         "judge": judge_detail,
                     },
                 )
-            except sqlite3.IntegrityError:
+            except psycopg.errors.UniqueViolation:
                 rejected += 1
                 repo.record_rejection(
                     run_id=run_id,

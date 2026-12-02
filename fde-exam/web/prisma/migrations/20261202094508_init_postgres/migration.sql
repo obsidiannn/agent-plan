@@ -1,18 +1,20 @@
 -- CreateTable
 CREATE TABLE "users" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "username" TEXT NOT NULL,
     "passwordHash" TEXT NOT NULL,
     "nickname" TEXT,
     "role" TEXT NOT NULL DEFAULT 'USER',
     "status" TEXT NOT NULL DEFAULT 'ACTIVE',
-    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" DATETIME NOT NULL
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "users_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "source_docs" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "title" TEXT NOT NULL,
     "url" TEXT,
     "format" TEXT NOT NULL DEFAULT 'PDF',
@@ -21,25 +23,28 @@ CREATE TABLE "source_docs" (
     "pageCount" INTEGER NOT NULL DEFAULT 0,
     "contentHash" TEXT NOT NULL,
     "wordCount" INTEGER NOT NULL DEFAULT 0,
-    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "source_docs_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "chapters" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "docId" TEXT NOT NULL,
     "title" TEXT NOT NULL,
     "orderNo" INTEGER NOT NULL,
-    "weight" REAL NOT NULL DEFAULT 1,
+    "weight" DOUBLE PRECISION NOT NULL DEFAULT 1,
     "pageStart" INTEGER,
     "pageEnd" INTEGER,
     "anchor" TEXT,
-    CONSTRAINT "chapters_docId_fkey" FOREIGN KEY ("docId") REFERENCES "source_docs" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+
+    CONSTRAINT "chapters_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "source_chunks" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "chapterId" TEXT NOT NULL,
     "orderNo" INTEGER NOT NULL,
     "content" TEXT NOT NULL,
@@ -49,13 +54,15 @@ CREATE TABLE "source_chunks" (
     "pageEnd" INTEGER,
     "sectionRef" TEXT,
     "tableConfidence" TEXT,
-    CONSTRAINT "source_chunks_chapterId_fkey" FOREIGN KEY ("chapterId") REFERENCES "chapters" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+
+    CONSTRAINT "source_chunks_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "questions" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "type" TEXT NOT NULL,
+    "style" TEXT,
     "stem" TEXT NOT NULL,
     "optionsJson" TEXT NOT NULL,
     "answerJson" TEXT NOT NULL,
@@ -69,30 +76,30 @@ CREATE TABLE "questions" (
     "sourcePage" INTEGER,
     "sourcePageEnd" INTEGER,
     "contentHash" TEXT NOT NULL,
+    "claim" TEXT,
     "claimHash" TEXT,
     "simhash" TEXT,
     "embeddingJson" TEXT,
     "dedupeMetaJson" TEXT,
     "status" TEXT NOT NULL DEFAULT 'PENDING_REVIEW',
     "rejectReason" TEXT,
-    "qualityScore" REAL,
+    "qualityScore" DOUBLE PRECISION,
     "qualityDetailJson" TEXT,
     "generationRunId" TEXT,
     "promptVersion" TEXT,
     "version" INTEGER NOT NULL DEFAULT 1,
     "reviewedBy" TEXT,
-    "reviewedAt" DATETIME,
+    "reviewedAt" TIMESTAMP(3),
     "reviewNote" TEXT,
-    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" DATETIME NOT NULL,
-    CONSTRAINT "questions_chapterId_fkey" FOREIGN KEY ("chapterId") REFERENCES "chapters" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
-    CONSTRAINT "questions_sourceChunkId_fkey" FOREIGN KEY ("sourceChunkId") REFERENCES "source_chunks" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
-    CONSTRAINT "questions_generationRunId_fkey" FOREIGN KEY ("generationRunId") REFERENCES "generation_runs" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "questions_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "generation_runs" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "sourceHash" TEXT NOT NULL,
     "model" TEXT NOT NULL,
     "promptVersion" TEXT NOT NULL,
@@ -103,14 +110,16 @@ CREATE TABLE "generation_runs" (
     "rejectedCount" INTEGER NOT NULL DEFAULT 0,
     "status" TEXT NOT NULL DEFAULT 'RUNNING',
     "errorMessage" TEXT,
-    "costUsd" REAL,
-    "startedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "finishedAt" DATETIME
+    "costUsd" DOUBLE PRECISION,
+    "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "finishedAt" TIMESTAMP(3),
+
+    CONSTRAINT "generation_runs_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "question_candidates" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "runId" TEXT,
     "type" TEXT NOT NULL,
     "contentHash" TEXT NOT NULL,
@@ -120,13 +129,14 @@ CREATE TABLE "question_candidates" (
     "status" TEXT NOT NULL,
     "rejectReason" TEXT,
     "questionId" TEXT,
-    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT "question_candidates_runId_fkey" FOREIGN KEY ("runId") REFERENCES "generation_runs" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "question_candidates_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "exam_attempts" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
     "status" TEXT NOT NULL DEFAULT 'IN_PROGRESS',
     "submitType" TEXT,
@@ -135,22 +145,23 @@ CREATE TABLE "exam_attempts" (
     "questionCount" INTEGER NOT NULL DEFAULT 60,
     "singleCount" INTEGER NOT NULL DEFAULT 40,
     "multipleCount" INTEGER NOT NULL DEFAULT 20,
-    "totalScore" REAL NOT NULL DEFAULT 100,
-    "startedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "expiresAt" DATETIME,
-    "submittedAt" DATETIME,
+    "totalScore" DOUBLE PRECISION NOT NULL DEFAULT 100,
+    "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "expiresAt" TIMESTAMP(3),
+    "submittedAt" TIMESTAMP(3),
     "durationSeconds" INTEGER,
-    "score" REAL,
+    "score" DOUBLE PRECISION,
     "passed" BOOLEAN,
     "correctCount" INTEGER,
-    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" DATETIME NOT NULL,
-    CONSTRAINT "exam_attempts_userId_fkey" FOREIGN KEY ("userId") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "exam_attempts_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateTable
 CREATE TABLE "attempt_questions" (
-    "id" TEXT NOT NULL PRIMARY KEY,
+    "id" TEXT NOT NULL,
     "attemptId" TEXT NOT NULL,
     "questionId" TEXT,
     "orderNo" INTEGER NOT NULL,
@@ -165,11 +176,11 @@ CREATE TABLE "attempt_questions" (
     "sourcePage" INTEGER,
     "userAnswerJson" TEXT,
     "isCorrect" BOOLEAN,
-    "score" REAL NOT NULL DEFAULT 0,
-    "maxScore" REAL NOT NULL,
-    "answeredAt" DATETIME,
-    CONSTRAINT "attempt_questions_attemptId_fkey" FOREIGN KEY ("attemptId") REFERENCES "exam_attempts" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT "attempt_questions_questionId_fkey" FOREIGN KEY ("questionId") REFERENCES "questions" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+    "score" DOUBLE PRECISION NOT NULL DEFAULT 0,
+    "maxScore" DOUBLE PRECISION NOT NULL,
+    "answeredAt" TIMESTAMP(3),
+
+    CONSTRAINT "attempt_questions_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
@@ -246,3 +257,30 @@ CREATE INDEX "attempt_questions_questionId_idx" ON "attempt_questions"("question
 
 -- CreateIndex
 CREATE UNIQUE INDEX "attempt_questions_attemptId_orderNo_key" ON "attempt_questions"("attemptId", "orderNo");
+
+-- AddForeignKey
+ALTER TABLE "chapters" ADD CONSTRAINT "chapters_docId_fkey" FOREIGN KEY ("docId") REFERENCES "source_docs"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "source_chunks" ADD CONSTRAINT "source_chunks_chapterId_fkey" FOREIGN KEY ("chapterId") REFERENCES "chapters"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "questions" ADD CONSTRAINT "questions_chapterId_fkey" FOREIGN KEY ("chapterId") REFERENCES "chapters"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "questions" ADD CONSTRAINT "questions_sourceChunkId_fkey" FOREIGN KEY ("sourceChunkId") REFERENCES "source_chunks"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "questions" ADD CONSTRAINT "questions_generationRunId_fkey" FOREIGN KEY ("generationRunId") REFERENCES "generation_runs"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "question_candidates" ADD CONSTRAINT "question_candidates_runId_fkey" FOREIGN KEY ("runId") REFERENCES "generation_runs"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "exam_attempts" ADD CONSTRAINT "exam_attempts_userId_fkey" FOREIGN KEY ("userId") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "attempt_questions" ADD CONSTRAINT "attempt_questions_attemptId_fkey" FOREIGN KEY ("attemptId") REFERENCES "exam_attempts"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "attempt_questions" ADD CONSTRAINT "attempt_questions_questionId_fkey" FOREIGN KEY ("questionId") REFERENCES "questions"("id") ON DELETE SET NULL ON UPDATE CASCADE;

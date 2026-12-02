@@ -2,7 +2,7 @@
 
 基于《腾讯云人工智能前沿部署工程师（FDE）》课程 PDF 的模拟考试系统，包含：
 
-- Next.js + React + Prisma + SQLite 在线答题系统
+- Next.js + React + Prisma + PostgreSQL 在线答题系统
 - 登录 / 注册、自动保存、单活跃试卷、交卷评分、逐题复盘
 - 管理端题库审核、生成批次查看
 - Python 题库生成器：PDF 解析 → 章节/页码映射 → LLM 命题 → 去重 → 质检 → 入库
@@ -23,15 +23,33 @@ fde-exam/
 
 ## 快速开始
 
+### 0. 准备 PostgreSQL
+
+默认连接：`postgresql://postgres:postgres@localhost:6888/fde-exam?schema=public`。
+
+```bash
+# 使用 psql 创建数据库（数据库名含连字符，必须加引号）
+psql -h localhost -p 6888 -U postgres -c 'CREATE DATABASE "fde-exam";'
+```
+
+如果本机没有 `psql`，也可以先用任意 PostgreSQL 客户端创建 `fde-exam` 数据库。
+
 ### 1. 安装 Web
 
 ```bash
 cd fde-exam/web
 pnpm install
 cp .env.example .env        # 本地已提供 .env
-pnpm prisma migrate dev
+pnpm prisma migrate deploy
 pnpm prisma:generate
 pnpm seed                   # 创建 admin / demo 账号
+```
+
+从旧 SQLite 版本升级时，建表后执行一次数据迁移：
+
+```bash
+cd fde-exam/generator
+uv run fde-gen migrate-sqlite --sqlite-db ../web/prisma/dev.db
 ```
 
 ### 2. 解析 PDF 并导入数据库
@@ -48,7 +66,7 @@ uv run fde-gen ingest
 - 生成 `data/source/fde.md`
 - 生成 `data/source/fde.structure.json`（章节、页码、小节）
 - 提取图片到 `data/source/images/`
-- 把章节和 291 个分块写入 SQLite
+- 把章节和 291 个分块写入 PostgreSQL
 
 ### 3. 生成题库
 
@@ -79,7 +97,7 @@ pnpm dev
 
 > 首次部署请立即修改默认密码，并替换 `AUTH_SECRET`。
 
-当前示例库：**102 道已审核题**（76 单选 + 26 多选），覆盖 12 章；另有 7 道旧批次待审题。目录/章节归属类题目已全部清理。
+当前示例库：**102 道已审核题**（76 单选 + 26 多选），覆盖 12 章；待审题目可在 `/admin/questions` 按状态筛选。目录/章节归属类题目已全部清理。
 
 ## 正式题库生成
 
@@ -219,6 +237,7 @@ Web 配置见 `web/.env.example`；生成器配置见 `generator/.env.example`�
 
 关键项：
 
+- `DATABASE_URL`：PostgreSQL 连接串（Web 与生成器共用，生成器也兼容 `DB_URL`）
 - `EXAM_SINGLE_COUNT` / `EXAM_MULTIPLE_COUNT`：每卷题量
 - `EXAM_DURATION_MINUTES`：考试时长
 - `EXAM_PASS_SCORE`：及格线
@@ -231,5 +250,5 @@ Web 配置见 `web/.env.example`；生成器配置见 `generator/.env.example`�
 
 - `doc/fde.pdf` 仅用于内部学习与出题，不对外分发。
 - 题库必须通过 LLM 生成；生成器已禁止目录/章节归属题，并强制场景、排查、对比、流程、口径、判断题。
-- 当前项目为单机 SQLite 架构，适合内部培训/小团队；如要多实例部署，请迁移到 PostgreSQL 并补充共享 session/限流。
+- 当前项目使用 PostgreSQL（Web 与 Python 生成器共用同一数据库）；多实例部署时还需补充共享 session / 限流。
 - 管理端目前支持审核、上下架、批次查看；题目在线编辑可作为后续增强。

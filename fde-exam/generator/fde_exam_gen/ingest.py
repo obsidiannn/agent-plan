@@ -154,24 +154,25 @@ def run_ingest(settings: Settings) -> dict:
 
 
 def import_ingest(settings: Settings, result: dict) -> dict:
-    """Import the parsed structure and chunks into the Prisma-managed SQLite DB."""
+    """Import the parsed structure and chunks into the Prisma-managed Postgres DB."""
     markdown_path = Path(result["markdownPath"])
     markdown = markdown_path.read_text(encoding="utf-8")
     content_hash = hashlib.sha256(markdown.encode()).hexdigest()
 
-    repo = Repository(settings.db_path)
+    repo = Repository(settings.database_url)
     existing = repo.source_exists(content_hash)
     if existing:
         chapter_rows = repo.conn.execute(
-            "SELECT id, orderNo, title FROM chapters WHERE docId = ? ORDER BY orderNo",
+            'SELECT id, "orderNo", title FROM chapters WHERE "docId" = %s '
+            'ORDER BY "orderNo"',
             (existing["id"],),
         ).fetchall()
         summary = {
             "sourceId": existing["id"],
             "chapters": len(chapter_rows),
             "chunks": repo.conn.execute(
-                "SELECT COUNT(*) AS n FROM source_chunks sc "
-                "JOIN chapters c ON c.id = sc.chapterId WHERE c.docId = ?",
+                'SELECT COUNT(*) AS n FROM source_chunks sc '
+                'JOIN chapters c ON c.id = sc."chapterId" WHERE c."docId" = %s',
                 (existing["id"],),
             ).fetchone()["n"],
             "imported": False,
