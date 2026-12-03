@@ -16,16 +16,18 @@ export type WrongQuestion = {
 
 type WrongItem = {
   questionId: string | null;
-  type: string;
-  stem: string;
-  optionsJson: string;
-  chapterTitle: string | null;
-  knowledgePoint: string | null;
-  sourcePage: number | null;
   attempt: {
     id: string;
     submittedAt: Date | null;
   };
+  question: {
+    type: string;
+    stem: string;
+    optionsJson: string;
+    knowledgePoint: string | null;
+    sourcePage: number | null;
+    chapter: { title: string } | null;
+  } | null;
 };
 
 /**
@@ -42,13 +44,20 @@ export async function listWrongQuestions(userId: string): Promise<WrongQuestion[
     },
     select: {
       questionId: true,
-      type: true,
-      stem: true,
-      optionsJson: true,
-      chapterTitle: true,
-      knowledgePoint: true,
-      sourcePage: true,
       attempt: { select: { id: true, submittedAt: true } },
+      // Use the current question content, not the shuffled snapshot from the
+      // exam paper: the practice check endpoint grades against this same row,
+      // so option letters must stay consistent with what is displayed.
+      question: {
+        select: {
+          type: true,
+          stem: true,
+          optionsJson: true,
+          knowledgePoint: true,
+          sourcePage: true,
+          chapter: { select: { title: true } },
+        },
+      },
     },
   })) as WrongItem[];
 
@@ -61,7 +70,8 @@ export async function listWrongQuestions(userId: string): Promise<WrongQuestion[
   const byQuestion = new Map<string, WrongQuestion>();
   for (const item of items) {
     const questionId = item.questionId;
-    if (!questionId) continue;
+    const question = item.question;
+    if (!questionId || !question) continue;
     const existing = byQuestion.get(questionId);
     if (existing) {
       existing.wrongCount += 1;
@@ -69,12 +79,12 @@ export async function listWrongQuestions(userId: string): Promise<WrongQuestion[
     }
     byQuestion.set(questionId, {
       questionId,
-      type: item.type,
-      stem: item.stem,
-      options: parseOptions(item.optionsJson),
-      chapterTitle: item.chapterTitle,
-      knowledgePoint: item.knowledgePoint,
-      sourcePage: item.sourcePage,
+      type: question.type,
+      stem: question.stem,
+      options: parseOptions(question.optionsJson),
+      chapterTitle: question.chapter?.title ?? null,
+      knowledgePoint: question.knowledgePoint,
+      sourcePage: question.sourcePage,
       wrongCount: 1,
       lastWrongAt: (item.attempt.submittedAt ?? new Date()).toISOString(),
       lastAttemptId: item.attempt.id,
