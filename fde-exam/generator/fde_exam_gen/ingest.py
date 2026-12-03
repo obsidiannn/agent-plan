@@ -180,45 +180,45 @@ def import_ingest(settings: Settings, result: dict) -> dict:
         repo.close()
         return summary
 
-    source_id = repo.insert_source(
-        title=result["title"],
-        url="https://cloud.tencent.com/edu/learning/course-4767-84816-84841",
-        file_path=str(settings.source_pdf),
-        file_hash=result["fileHash"],
-        page_count=result["pages"],
-        content_hash=content_hash,
-        word_count=result.get("wordCount", 0),
-    )
-
-    chapter_ids: dict[int, str] = {}
-    for chapter in result["sections"]:
-        chapter_id = repo.insert_chapter(
-            source_id=source_id,
-            order_no=chapter["orderNo"],
-            title=chapter["title"],
-            weight=float(chapter.get("weight", 1)),
-            page_start=int(chapter["pageStart"]),
-            page_end=int(chapter["pageEnd"]),
-            anchor=chapter.get("anchor") or f"sec-{chapter['orderNo']}",
+    with repo.transaction():
+        source_id = repo.insert_source(
+            title=result["title"],
+            url="https://cloud.tencent.com/edu/learning/course-4767-84816-84841",
+            file_path=str(settings.source_pdf),
+            file_hash=result["fileHash"],
+            page_count=result["pages"],
+            content_hash=content_hash,
+            word_count=result.get("wordCount", 0),
         )
-        chapter_ids[chapter["orderNo"]] = chapter_id
 
-    for chunk in result["chunks"]:
-        chapter_id = chapter_ids.get(chunk["chapterOrder"])
-        if not chapter_id:
-            continue
-        repo.insert_chunk(
-            chapter_id=chapter_id,
-            order_no=chunk["orderNo"],
-            content=chunk["content"],
-            content_hash=chunk["contentHash"],
-            token_count=max(1, len(chunk["content"]) // 2),
-            page_start=int(chunk["pageStart"]),
-            page_end=int(chunk["pageEnd"]),
-            section_ref=chunk.get("sectionRef"),
-            table_confidence=chunk.get("tableConfidence"),
-        )
-    repo.commit()
+        chapter_ids: dict[int, str] = {}
+        for chapter in result["sections"]:
+            chapter_id = repo.insert_chapter(
+                source_id=source_id,
+                order_no=chapter["orderNo"],
+                title=chapter["title"],
+                weight=float(chapter.get("weight", 1)),
+                page_start=int(chapter["pageStart"]),
+                page_end=int(chapter["pageEnd"]),
+                anchor=chapter.get("anchor") or f"sec-{chapter['orderNo']}",
+            )
+            chapter_ids[chapter["orderNo"]] = chapter_id
+
+        for chunk in result["chunks"]:
+            chapter_id = chapter_ids.get(chunk["chapterOrder"])
+            if not chapter_id:
+                continue
+            repo.insert_chunk(
+                chapter_id=chapter_id,
+                order_no=chunk["orderNo"],
+                content=chunk["content"],
+                content_hash=chunk["contentHash"],
+                token_count=max(1, len(chunk["content"]) // 2),
+                page_start=int(chunk["pageStart"]),
+                page_end=int(chunk["pageEnd"]),
+                section_ref=chunk.get("sectionRef"),
+                table_confidence=chunk.get("tableConfidence"),
+            )
     repo.close()
     return {
         "sourceId": source_id,

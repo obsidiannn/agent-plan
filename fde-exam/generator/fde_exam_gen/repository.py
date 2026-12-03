@@ -123,7 +123,6 @@ class Repository:
                 now_sql(),
             ),
         )
-        self.conn.commit()
         return source_id
 
     def insert_chapter(

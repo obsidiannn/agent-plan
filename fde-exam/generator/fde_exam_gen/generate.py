@@ -233,6 +233,7 @@ def run_generation(
 
 def _source_hash(repo: Repository) -> str:
     row = repo.conn.execute(
-        "SELECT contentHash FROM source_docs ORDER BY createdAt DESC LIMIT 1"
+        'SELECT "contentHash" FROM source_docs '
+        'ORDER BY "createdAt" DESC LIMIT 1'
     ).fetchone()
     return row["contentHash"] if row else "unknown"
