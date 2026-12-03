@@ -53,6 +53,13 @@ cd fde-exam/generator
 uv run fde-gen migrate-sqlite --sqlite-db ../web/prisma/dev.db
 ```
 
+如果切换后旧 SQLite 仍在产生考试数据，可以只补同步缺失的 `users` / `exam_attempts` / `attempt_questions`，不会覆盖 PostgreSQL 中已有的行：
+
+```bash
+cd fde-exam/generator
+uv run fde-gen sync-sqlite --sqlite-db ../web/prisma/dev.db
+```
+
 ### 2. 解析 PDF 并导入数据库
 
 ```bash

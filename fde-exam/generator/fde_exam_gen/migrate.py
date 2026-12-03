@@ -21,6 +21,10 @@ TABLE_ORDER = (
     "attempt_questions",
 )
 
+# Tables needed to keep the wrong-question collection in sync when the old
+# SQLite app kept receiving new exam data after the initial migration.
+SYNC_TABLE_ORDER = ("users", "exam_attempts", "attempt_questions")
+
 
 def _destination_columns(conn: psycopg.Connection, table: str) -> dict[str, str]:
     rows = conn.execute(
@@ -122,3 +126,115 @@ def migrate_sqlite(
         source.close()
 
     return copied
+
+
+def sync_sqlite(
+    sqlite_path: Path,
+    database_url: str,
+    *,
+    tables: list[str] | None = None,
+) -> dict:
+    """Copy rows missing from PostgreSQL without overwriting newer data.
+
+    This is intentionally merge-only: rows already present in PostgreSQL are
+    left untouched, so exam data created after the migration is preserved.
+    """
+    if not sqlite_path.exists():
+        raise FileNotFoundError(f"SQLite 数据库不存在：{sqlite_path}")
+
+    requested = list(tables or SYNC_TABLE_ORDER)
+    unknown = set(requested) - set(TABLE_ORDER)
+    if unknown:
+        raise ValueError(f"不支持同步的表：{', '.join(sorted(unknown))}")
+    ordered = [table for table in TABLE_ORDER if table in requested]
+
+    source = sqlite3.connect(str(sqlite_path))
+    source.row_factory = sqlite3.Row
+    target = psycopg.connect(_psycopg_url(database_url), row_factory=dict_row)
+
+    inserted: dict[str, int] = {}
+    try:
+        for table in ordered:
+            source_columns = [
+                row["name"]
+                for row in source.execute(f"PRAGMA table_info({table})").fetchall()
+            ]
+            if not source_columns:
+                raise RuntimeError(f"SQLite 中缺少表：{table}")
+
+            column_types = _destination_columns(target, table)
+            if not column_types:
+                raise RuntimeError(
+                    f"PostgreSQL 中缺少表：{table}，请先执行 prisma migrate deploy"
+                )
+
+            columns = [column for column in source_columns if column in column_types]
+            if not columns:
+                raise RuntimeError(f"表 {table} 没有任何同名字段可同步")
+
+            existing_ids = {
+                row["id"] for row in target.execute(f'SELECT id FROM "{table}"')
+            }
+            existing_usernames = (
+                {
+                    row["username"]
+                    for row in target.execute("SELECT username FROM users")
+                }
+                if table == "users"
+                else set()
+            )
+            valid_user_ids = {
+                row["id"]
+                for row in target.execute('SELECT id FROM users')
+            }
+            valid_question_ids = {
+                row["id"]
+                for row in target.execute('SELECT id FROM questions')
+            }
+            valid_attempt_ids = {
+                row["id"]
+                for row in target.execute('SELECT id FROM exam_attempts')
+            }
+
+            quoted = ", ".join(f'"{column}"' for column in columns)
+            placeholders = ", ".join("%s" for _ in columns)
+            rows = source.execute(f'SELECT {quoted} FROM "{table}"').fetchall()
+            payload: list[tuple] = []
+            for row in rows:
+                record = {column: row[column] for column in columns}
+                if record.get("id") in existing_ids:
+                    continue
+                if table == "users":
+                    if record.get("username") in existing_usernames:
+                        continue
+                elif table == "exam_attempts":
+                    if record.get("userId") not in valid_user_ids:
+                        continue
+                elif table == "attempt_questions":
+                    if record.get("attemptId") not in valid_attempt_ids:
+                        continue
+                    record["questionId"] = _valid_or_none(
+                        target, record.get("questionId"), "questions"
+                    )
+                payload.append(_convert_row(record, column_types))
+
+            if payload:
+                with target.cursor() as cursor:
+                    cursor.executemany(
+                        f'INSERT INTO "{table}" ({quoted}) VALUES ({placeholders}) '
+                        "ON CONFLICT DO NOTHING",
+                        payload,
+                    )
+                    inserted[table] = max(cursor.rowcount, 0)
+            else:
+                inserted[table] = 0
+
+        target.commit()
+    except Exception:
+        target.rollback()
+        raise
+    finally:
+        target.close()
+        source.close()
+
+    return inserted

@@ -1,4 +1,4 @@
-.PHONY: install migrate migrate-sqlite seed dev build test ingest bank stats
+.PHONY: install migrate migrate-sqlite sync-sqlite seed dev build test ingest bank stats
 
 install:
 	cd web && pnpm install
@@ -9,6 +9,9 @@ migrate:
 
 migrate-sqlite:
 	cd generator && uv run fde-gen migrate-sqlite --sqlite-db ../web/prisma/dev.db
+
+sync-sqlite:
+	cd generator && uv run fde-gen sync-sqlite --sqlite-db ../web/prisma/dev.db
 
 seed:
 	cd web && pnpm seed

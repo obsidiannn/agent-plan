@@ -114,6 +114,35 @@ def migrate_sqlite_cmd(
     )
 
 
+@app.command("sync-sqlite")
+def sync_sqlite_cmd(
+    sqlite_db: Path = typer.Option(
+        Path("../web/prisma/dev.db"), "--sqlite-db", help="源 SQLite 数据库路径"
+    ),
+    tables: str = typer.Option(
+        "users,exam_attempts,attempt_questions",
+        "--tables",
+        help="要补同步的表，逗号分隔",
+    ),
+):
+    """把 SQLite 中缺失的考试数据补同步到 PostgreSQL（不覆盖已有行）。"""
+    from fde_exam_gen.migrate import sync_sqlite as sync_sqlite_data
+
+    settings = load_settings()
+    result = sync_sqlite_data(
+        sqlite_db,
+        settings.database_url,
+        tables=[table.strip() for table in tables.split(",") if table.strip()],
+    )
+    _print(
+        {
+            "databaseUrl": _mask_database_url(settings.database_url),
+            "tables": result,
+            "total": sum(result.values()),
+        }
+    )
+
+
 @app.command("bulk-approve")
 def bulk_approve(
     prompt_version: str = typer.Option(..., help="只审核该 Prompt 版本的题目"),
