@@ -4,6 +4,7 @@
 
 - Next.js + React + Prisma + PostgreSQL 在线答题系统
 - 登录 / 注册、自动保存、单活跃试卷、交卷评分、逐题复盘
+- 错题集合：汇总历次错题，逐题练习并即时显示答案与解析
 - 管理端题库审核、生成批次查看
 - Python 题库生成器：PDF 解析 → 章节/页码映射 → LLM 命题 → 去重 → 质检 → 入库
 
@@ -213,6 +214,7 @@ uv run fde-gen run --chapter "03 人工智能工程" --target 30
 | POST | `/api/exams/:id/submit` | 交卷 |
 | GET | `/api/records` | 记录列表 |
 | GET | `/api/records/:id` | 记录详情 |
+| POST | `/api/wrong-questions/:id/check` | 错题练习即时判定，返回答案与解析 |
 | GET | `/api/admin/questions` | 题目列表 |
 | PATCH | `/api/admin/questions/:id` | 审核 / 上下架 |
 | GET | `/api/admin/runs` | 生成批次 |

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 const links = [
   { href: "/", label: "首页" },
+  { href: "/wrong-questions", label: "错题集合" },
   { href: "/records", label: "做题记录" },
 ];
 

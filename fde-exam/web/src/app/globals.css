@@ -711,6 +711,18 @@ table.table {
   border-color: #bfdbfe;
 }
 
+.qnav-item.correct {
+  background: var(--success-soft);
+  color: var(--success);
+  border-color: #86efac;
+}
+
+.qnav-item.wrong {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: #fca5a5;
+}
+
 .qnav-item.current {
   background: var(--primary);
   border-color: var(--primary);
@@ -765,6 +777,30 @@ table.table {
 .option.selected {
   border-color: var(--primary);
   background: var(--primary-soft);
+}
+
+.option.correct {
+  border-color: #86efac;
+  background: var(--success-soft);
+}
+
+.option.wrong {
+  border-color: #fca5a5;
+  background: var(--danger-soft);
+}
+
+.option.correct .option-key {
+  background: var(--success);
+  color: #fff;
+}
+
+.option.wrong .option-key {
+  background: var(--danger);
+  color: #fff;
+}
+
+.option:disabled {
+  cursor: default;
 }
 
 .option-key {
